@@ -1,0 +1,86 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model RealmChannel {
+  id                String              @id @default(cuid())
+  communityId       String
+  realmType         RealmType
+  externalChannelId String
+  label             String?
+  metaJson          Json?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  // Relations
+  routingRules      RoutingRule[]
+  routedMessages    RoutedMessageLog[]
+
+  @@unique([communityId, realmType, externalChannelId])
+  @@index([communityId])
+  @@index([realmType])
+  @@map("realm_channels")
+}
+
+model RoutingRule {
+  id                   String              @id @default(cuid())
+  communityId          String
+  key                  String              @unique
+  description          String?
+  criteriaJson         Json
+  targetRealmChannelId String
+  priority             Int                 @default(0)
+  isActive             Boolean             @default(true)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  // Relations
+  targetRealmChannel   RealmChannel        @relation(fields: [targetRealmChannelId], references: [id], onDelete: Cascade)
+  routedMessages       RoutedMessageLog[]
+
+  @@index([communityId])
+  @@index([isActive])
+  @@index([priority])
+  @@map("routing_rules")
+}
+
+model RoutedMessageLog {
+  id              String       @id @default(cuid())
+  ruleId          String?
+  realmChannelId  String
+  payloadJson     Json
+  status          MessageStatus
+  errorMessage    String?
+  createdAt       DateTime     @default(now())
+
+  // Relations
+  rule            RoutingRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  realmChannel    RealmChannel  @relation(fields: [realmChannelId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId])
+  @@index([realmChannelId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("routed_message_logs")
+}
+
+enum RealmType {
+  line
+  discord
+  slack
+  instagram
+  other
+}
+
+enum MessageStatus {
+  success
+  failed
+}
