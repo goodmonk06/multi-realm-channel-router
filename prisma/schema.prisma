@@ -16,17 +16,25 @@ model RealmChannel {
   realmType         RealmType
   externalChannelId String
   label             String?
+  status            ChannelStatus       @default(active)
   metaJson          Json?
+  tags              String[]
+  lastHealthCheck   DateTime?
+  lastSuccessfulSend DateTime?
+  errorCount        Int                 @default(0)
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
 
   // Relations
   routingRules      RoutingRule[]
   routedMessages    RoutedMessageLog[]
+  channelGroups     ChannelGroupMember[]
+  community         CommunityConfig?    @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
   @@unique([communityId, realmType, externalChannelId])
   @@index([communityId])
   @@index([realmType])
+  @@index([status])
   @@map("realm_channels")
 }
 
@@ -39,12 +47,16 @@ model RoutingRule {
   targetRealmChannelId String
   priority             Int                 @default(0)
   isActive             Boolean             @default(true)
+  version              Int                 @default(1)
+  tags                 String[]
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 
   // Relations
   targetRealmChannel   RealmChannel        @relation(fields: [targetRealmChannelId], references: [id], onDelete: Cascade)
   routedMessages       RoutedMessageLog[]
+  versions             RuleVersion[]
+  community            CommunityConfig?    @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
   @@index([communityId])
   @@index([isActive])
@@ -56,21 +68,222 @@ model RoutedMessageLog {
   id              String       @id @default(cuid())
   ruleId          String?
   realmChannelId  String
+  templateId      String?
+  batchJobId      String?
   payloadJson     Json
   status          MessageStatus
   errorMessage    String?
+  retryCount      Int          @default(0)
+  processingTime  Int?
+  externalId      String?
   createdAt       DateTime     @default(now())
 
   // Relations
-  rule            RoutingRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
-  realmChannel    RealmChannel  @relation(fields: [realmChannelId], references: [id], onDelete: Cascade)
+  rule            RoutingRule?     @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  realmChannel    RealmChannel     @relation(fields: [realmChannelId], references: [id], onDelete: Cascade)
+  template        MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  batchJob        BatchJob?        @relation(fields: [batchJobId], references: [id], onDelete: SetNull)
 
   @@index([ruleId])
   @@index([realmChannelId])
+  @@index([templateId])
+  @@index([batchJobId])
   @@index([status])
   @@index([createdAt])
   @@map("routed_message_logs")
 }
+
+// New models for Phase 3
+
+model MessageTemplate {
+  id             String              @id @default(cuid())
+  communityId    String
+  name           String
+  description    String?
+  content        String
+  variables      String[]
+  tags           String[]
+  isActive       Boolean             @default(true)
+  usageCount     Int                 @default(0)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  // Relations
+  routedMessages RoutedMessageLog[]
+  community      CommunityConfig?    @relation(fields: [communityId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, name])
+  @@index([communityId])
+  @@index([isActive])
+  @@map("message_templates")
+}
+
+model CommunityConfig {
+  id                   String            @id @default(cuid())
+  name                 String
+  settings             Json
+  defaultChannelId     String?
+  rateLimitPerMinute   Int               @default(60)
+  rateLimitPerHour     Int               @default(1000)
+  maxRetries           Int               @default(3)
+  isActive             Boolean           @default(true)
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  // Relations
+  channels             RealmChannel[]
+  rules                RoutingRule[]
+  templates            MessageTemplate[]
+  batchJobs            BatchJob[]
+  webhooks             WebhookEndpoint[]
+
+  @@unique([name])
+  @@index([isActive])
+  @@map("community_configs")
+}
+
+model ChannelGroup {
+  id          String              @id @default(cuid())
+  communityId String
+  name        String
+  description String?
+  tags        String[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  // Relations
+  members     ChannelGroupMember[]
+
+  @@unique([communityId, name])
+  @@index([communityId])
+  @@map("channel_groups")
+}
+
+model ChannelGroupMember {
+  id             String        @id @default(cuid())
+  groupId        String
+  channelId      String
+  createdAt      DateTime      @default(now())
+
+  // Relations
+  group          ChannelGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  channel        RealmChannel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, channelId])
+  @@index([groupId])
+  @@index([channelId])
+  @@map("channel_group_members")
+}
+
+model BatchJob {
+  id              String            @id @default(cuid())
+  communityId     String
+  name            String?
+  totalMessages   Int
+  processedCount  Int               @default(0)
+  successCount    Int               @default(0)
+  failedCount     Int               @default(0)
+  status          BatchJobStatus    @default(pending)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime          @default(now())
+
+  // Relations
+  community       CommunityConfig?  @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  messages        RoutedMessageLog[]
+
+  @@index([communityId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("batch_jobs")
+}
+
+model WebhookEndpoint {
+  id              String            @id @default(cuid())
+  communityId     String
+  name            String
+  url             String
+  secret          String?
+  eventTypes      String[]
+  isActive        Boolean           @default(true)
+  lastTriggered   DateTime?
+  failureCount    Int               @default(0)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // Relations
+  community       CommunityConfig?  @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  deliveries      WebhookDelivery[]
+
+  @@unique([communityId, name])
+  @@index([communityId])
+  @@index([isActive])
+  @@map("webhook_endpoints")
+}
+
+model WebhookDelivery {
+  id              String            @id @default(cuid())
+  webhookId       String
+  eventType       String
+  payload         Json
+  status          WebhookStatus     @default(pending)
+  statusCode      Int?
+  responseBody    String?
+  attempts        Int               @default(0)
+  nextRetryAt     DateTime?
+  deliveredAt     DateTime?
+  createdAt       DateTime          @default(now())
+
+  // Relations
+  webhook         WebhookEndpoint   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId])
+  @@index([status])
+  @@index([nextRetryAt])
+  @@index([createdAt])
+  @@map("webhook_deliveries")
+}
+
+model RuleVersion {
+  id              String      @id @default(cuid())
+  ruleId          String
+  version         Int
+  criteriaJson    Json
+  targetChannelId String
+  priority        Int
+  changedBy       String?
+  changeReason    String?
+  createdAt       DateTime    @default(now())
+
+  // Relations
+  rule            RoutingRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, version])
+  @@index([ruleId])
+  @@index([createdAt])
+  @@map("rule_versions")
+}
+
+model MessageSchedule {
+  id              String            @id @default(cuid())
+  communityId     String
+  templateId      String?
+  content         String
+  routingContext  Json
+  scheduledFor    DateTime
+  status          ScheduleStatus    @default(pending)
+  processedAt     DateTime?
+  messageLogId    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([communityId])
+  @@index([scheduledFor])
+  @@index([status])
+  @@map("message_schedules")
+}
+
+// Enums
 
 enum RealmType {
   line
@@ -83,4 +296,34 @@ enum RealmType {
 enum MessageStatus {
   success
   failed
+  pending
+}
+
+enum ChannelStatus {
+  active
+  inactive
+  error
+  maintenance
+}
+
+enum BatchJobStatus {
+  pending
+  processing
+  completed
+  failed
+  cancelled
+}
+
+enum WebhookStatus {
+  pending
+  delivered
+  failed
+  retrying
+}
+
+enum ScheduleStatus {
+  pending
+  processed
+  failed
+  cancelled
 }

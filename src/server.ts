@@ -3,6 +3,8 @@ import cors from '@fastify/cors';
 import { env } from './config/env';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { registerRoutes } from './routes';
+import { globalErrorHandler } from './lib/errors';
+import { metrics } from './lib/metrics';
 
 export async function buildServer(): Promise<FastifyInstance> {
   const server = Fastify({
@@ -21,6 +23,9 @@ export async function buildServer(): Promise<FastifyInstance> {
     },
   });
 
+  // Register global error handler
+  server.setErrorHandler(globalErrorHandler);
+
   // Register CORS
   await server.register(cors, {
     origin: true,
@@ -29,6 +34,18 @@ export async function buildServer(): Promise<FastifyInstance> {
   // Health check
   server.get('/health', async () => {
     return { status: 'ok', timestamp: new Date().toISOString() };
+  });
+
+  // Metrics endpoint
+  server.get('/metrics', async () => {
+    const allMetrics = metrics.getMetrics();
+    return {
+      metrics: allMetrics,
+      summary: {
+        totalMessages: metrics.getCounter('messages_routed_total'),
+        totalApiRequests: metrics.getCounter('api_requests_total'),
+      },
+    };
   });
 
   // Register API routes
